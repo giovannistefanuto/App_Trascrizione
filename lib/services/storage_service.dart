@@ -1,42 +1,49 @@
-import 'dart:convert';
-import 'dart:io';
-import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 import '../models/transcription_note.dart';
+import 'database_service.dart';
+import 'migration_service.dart';
 
 class StorageService {
-  Future<String> _getDirPath() async {
-    final dir = await getApplicationDocumentsDirectory();
-    final notesDir = Directory('${dir.path}/notes');
-    if (!await notesDir.exists()) {
-      await notesDir.create(recursive: true);
-    }
-    return notesDir.path;
+  final DatabaseService _dbService = DatabaseService();
+  final MigrationService _migrationService = MigrationService();
+
+  /// Initializes the storage system:
+  /// 1. Connects to the Database.
+  /// 2. Runs the migration from legacy JSON files if needed.
+  Future<void> init() async {
+    await _dbService.initialize();
+    await _migrationService.migrateJsonToSql();
   }
 
   Future<void> saveNote(String title, String content, {List<String> tags = const []}) async {
-    final dirPath = await _getDirPath();
     final id = const Uuid().v4();
-    final note = TranscriptionNote(
-      id: id,
-      title: title,
-      content: content,
-      date: DateTime.now(),
-      tags: tags,
-    );
+    final dateStr = DateTime.now().toIso8601String();
+    final tagsStr = tags.join(','); // Flatten list for SQLite
 
-    final file = File('$dirPath/note_$id.json');
-    await file.writeAsString(jsonEncode(note.toJson()));
+    await _dbService.db.execute(
+      '''
+      INSERT INTO transcripts (id, title, content, created_at, tags, is_legacy, user_id)
+      VALUES (?, ?, ?, ?, ?, 0, NULL)
+      ''',
+      [id, title, content, dateStr, tagsStr],
+    );
   }
 
   /// Recupera la lista di tutti i tag unici utilizzati nelle note salvate.
   /// Utile per fornire contesto a Gemini ("Dynamic Suggestion").
   Future<List<String>> getAllUniqueTags() async {
-    final notes = await getAllNotes();
+    // Optimized SQL query to get all tags strings
+    final result = await _dbService.db.getAll('SELECT tags FROM transcripts');
+    
     final Set<String> uniqueTags = {};
     
-    for (var note in notes) {
-      uniqueTags.addAll(note.tags);
+    for (var row in result) {
+      final String? tagsStr = row['tags'] as String?;
+      if (tagsStr != null && tagsStr.isNotEmpty) {
+        // Split comma-separated string back to list
+        final tagsList = tagsStr.split(',');
+        uniqueTags.addAll(tagsList);
+      }
     }
     
     // Ordina alfabeticamente per pulizia
@@ -45,35 +52,22 @@ class StorageService {
   }
 
   Future<List<TranscriptionNote>> getAllNotes() async {
-    final dirPath = await _getDirPath();
-    final dir = Directory(dirPath);
-    final List<TranscriptionNote> notes = [];
+    // Get from DB
+    final result = await _dbService.db.getAll('SELECT * FROM transcripts ORDER BY created_at DESC');
 
-    if (await dir.exists()) {
-      final List<FileSystemEntity> entities = await dir.list().toList();
-      for (final entity in entities) {
-        if (entity is File && entity.path.endsWith('.json')) {
-          try {
-            final content = await entity.readAsString();
-            final jsonMap = jsonDecode(content);
-            notes.add(TranscriptionNote.fromJson(jsonMap));
-          } catch (e) {
-            // print("Errore lettura file ${entity.path}: $e");
-          }
-        }
-      }
-    }
-
-    // Ordina dal più recente
-    notes.sort((a, b) => b.date.compareTo(a.date));
-    return notes;
+    return result.map((row) {
+      // Map SQLite Row back to Dart Object
+      return TranscriptionNote(
+        id: row['id'] as String,
+        title: row['title'] as String,
+        content: row['content'] as String,
+        date: DateTime.parse(row['created_at'] as String),
+        tags: (row['tags'] as String?)?.split(',') ?? [], // Handle null or empty tags
+      );
+    }).toList();
   }
 
   Future<void> deleteNote(String id) async {
-    final dirPath = await _getDirPath();
-    final file = File('$dirPath/note_$id.json');
-    if (await file.exists()) {
-      await file.delete();
-    }
+    await _dbService.db.execute('DELETE FROM transcripts WHERE id = ?', [id]);
   }
 }

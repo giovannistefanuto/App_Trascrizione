@@ -3,7 +3,10 @@
 #
 
 list(APPEND FLUTTER_PLUGIN_LIST
+  gtk
+  powersync_flutter_libs
   record_linux
+  sqlite3_flutter_libs
   url_launcher_linux
 )
 
