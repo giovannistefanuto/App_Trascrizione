@@ -18,100 +18,111 @@
     *   **Verbatim:** Trascrizione fedele parola per parola.
     *   **WhatsApp:** Messaggistica fluida e informale.
     *   **Domanda (Assistente Tecnico):** Risponde a quesiti specifici integrando il contesto dell'utente (background informatico, hardware in uso).
+    *   **Conferenza / Aula:** (v1.1) Modalità ottimizzata per ambienti grandi con riverbero (es. chiese, aule magne). Attiva automaticamente il guadagno microfono e disabilita la soppressione rumore aggressiva.
+
+### 🎮 Controllo Totale
+*   **Pausa & Riprendi:** Gestione flessibile della registrazione per interruzioni momentanee.
+*   **Stop Separato:** Pulsante dedicato per concludere e inviare all'AI.
 
 ### 📂 Gestione Audio Universale
 *   **Importazione File:** Supporto per caricare audio esterni (es. vocali WhatsApp) in formato `.mp3`, `.m4a`, `.ogg`, `.wav`, `.opus`, `.aac`.
+*   **Export Intelligente:** Condivisione delle note come file `.txt` per evitare che app come WhatsApp taglino i messaggi lunghi.
 *   **Riconoscimento MIME:** Gestione automatica dei tipi di file per la massima compatibilità con Gemini.
 
 ### 🧠 Archivo & "Secondo Cervello"
-*   **Ricerca Smart:** Motore di ricerca interno che indicizza titoli e contenuti. I risultati sono ordinati per rilevanza (Match nel Titolo > Cronologico).
-*   **Azioni Multiple (Batch):** Possibilità di selezionare più note contemporaneamente per eliminarle o condividerle in blocco (es. esportare 10 note in un colpo solo via email/telegram).
-*   **Condivisione Flessibile:** Condividi il testo delle note singolarmente o raggruppato.
+*   **Ricerca Smart:** Motore di ricerca interno che indicizza titoli, contenuti e **tag**.
+*   **Tagging Dinamico:** Le note mostrano i tag assegnati dall'AI (es. #Lavoro, #Idee). L'app suggerisce a Gemini i tag già usati per mantenere coerenza nel tempo.
+*   **Azioni Multiple (Batch):** Possibilità di selezionare più note contemporaneamente per eliminarle o condividerle. La condivisione genera un **unico file di testo (.txt)** contenente tutte le note selezionate, ideale per l'invio via email/telegram.
+*   **Persistenza Locale:** Note salvate in formato JSON nella memoria del dispositivo, garantendo privacy e accesso offline.
 
-### 🛡️ Robustezza & "Enterprise Features" (Under the Hood)
-*   **Safe-Record & Auto-Recovery:** I file audio vengono salvati con prefisso `rec_`. Se l'app crasha o il telefono si spegne durante l'elaborazione, al riavvio successivo un sistema di **recovery automatico** rileva i file pendenti e propone all'utente di trascriverli.
-*   **Multi-API Key & Importazione Massiva:** Gestione avanzata delle chiavi.
-    *   **Rotazione Automatica:** Se una chiave esaurisce la quota (Errore 429), l'app passa alla successiva trasparentemente.
-    *   **Mass Import:** Strumento per incollare blocchi di testo contenenti più chiavi (formato `Nome=Chiave`) e importarle tutte in un click.
-*   **Model Fallback System:** Nelle modalità avanzate (che usano `gemini-3-pro-preview`), se il modello fallisce o è sovraccarico, l'app effettua un downgrade intelligente a `gemini-2.5-flash` per garantire comunque il risultato.
-*   **Persistenza Locale:** Note salvate in formato JSON criptabile localmente, garantendo privacy e velocità di accesso senza necessità di un server.
-
----
-
-## 🏗️ Architettura Tecnica
-
-Il progetto segue un'architettura modulare rigorosa per garantire manutenibilità e scalabilità.
-
-### Struttura del Codice
-*   `lib/models`: **Definizioni Dati (POJO)**. Classi pure come `TranscriptionNote` che gestiscono solo la serializzazione `toJson`/`fromJson`.
-*   `lib/services`: **Logica di Business**.
-    *   `GeminiService`: Gestisce l'autenticazione con API Key e l'invio di prompt multimediali (Testo + Audio).
-    *   `StorageService`: Gestisce il file system locale. Le note sono salvate come singoli file JSON nella directory dei documenti dell'app (`getApplicationDocumentsDirectory()`), garantendo persistenza anche senza database complessi.
-*   `lib/screens`: **Interfaccia Utente**. Contiene solo la logica di presentazione.
-*   `lib/widgets`: **Componenti UI Riutilizzabili** (es. `AudioWaveform`, `AppDrawer`).
-
-### Dipendenze Chiave (`pubspec.yaml`)
-*   `google_generative_ai`: SDK ufficiale per Gemini.
-*   `record`: Per la gestione dell'hardware microfonico.
-*   `file_picker`: Per l'importazione di file esterni.
-*   `flutter_markdown`: Per il rendering del testo generato.
-*   `wakelock_plus`: Per la gestione energetica dello schermo.
-
----
-
-## ⚠️ Diario di Sviluppo & Risoluzione Problemi
-
-Questa sezione documenta le sfide tecniche significative incontrate durante lo sviluppo e le soluzioni adottate. Utile per manutenzione futura.
-
-### 1. Il Problema "Ghost APK" su Windows 👻
-*   **Sintomo:** Eseguendo `flutter run` su Windows per un device Android, il processo fallisce con errori generici o non trova l'APK, nonostante Gradle riporti "BUILD SUCCESSFUL". Errore tipico: *Gradle build failed to produce an .apk file. It's likely that this file was generated under... but the tool couldn't find it.*
-*   **Causa:** Disallineamento tra i percorsi di output effettivi di Gradle (configurati nel progetto Android) e le aspettative del tool CLI di Flutter su Windows.
-*   **Soluzione (Workaround):**
-    Non affidarsi all'installazione automatica di `flutter run`.
-    1.  Compilare l'APK manualmente: `flutter build apk --debug`
-    2.  L'APK viene generato in: `android/app/build/outputs/apk/debug/app-debug.apk`
-    3.  Installare via ADB: `adb install -r android/app/build/outputs/apk/debug/app-debug.apk`
-    4.  Avviare l'activity principale manualmente o via launcher.
-
-### 2. Integrazione "Direct Share" (Fallita) ❌
-*   **Obiettivo:** Permettere agli utenti di condividere un audio da WhatsApp direttamente all'App_Trascrizione tramite il menu "Condividi" di Android.
-*   **Ostacolo Tecnico:** "Dependency Hell" tra versioni Java/Kotlin.
-    *   Il plugin `receive_sharing_intent` richiede versioni recenti di Android/Java (Java 17+).
-    *   Il plugin `file_picker` e il setup di base del progetto erano ancorati a Java 11/1.8.
-    *   L'aggiornamento forzato delle versioni ha causato instabilità nel build system di Gradle difficili da risolvere senza una riscrittura completa dei file di configurazione Android (`build.gradle.kts`).
-*   **Risultato:** Funzionalità rimossa. Sostituita con l'approccio **"Importazione In-App"** (pulsante Importa nella Home), che è più stabile e meno invasivo a livello di sistema.
-
-### 3. Gestione MIME Types e Audio Esterni
-*   **Sfida:** L'API di Gemini è schizzinosa sui formati file. Un file `.opus` proveniente da WhatsApp potrebbe non avere i metadati corretti.
-*   **Soluzione:** Implementata logica di controllo nel `GeminiService`. Se il file ha estensione nota (es. `.opus`, `.ogg`), viene forzato il MIME type corretto (`audio/ogg` o `audio/opus`) nell'header della richiesta API, indipendentemente da come il sistema operativo identifica il file.
+### 🛡️ Robustezza & "Enterprise Features"
+*   **Safe-Record & Auto-Recovery:** I file audio vengono salvati con prefisso `rec_`. Se l'app crasha o il telefono si spegne, al riavvio un sistema di **recovery automatico** rileva i file pendenti e permette di recuperarli.
+*   **Rotazione API Key:** Gestione avanzata di chiavi multiple. Se una chiave esaurisce la quota (Errore 429), l'app passa automaticamente alla successiva.
+*   **Model Fallback System:** Downgrade automatico intelligente a modelli più leggeri (`flash`) se quelli PRO falliscono o sono sovraccarichi.
 
 ---
 
 ## 🚀 Setup e Installazione
 
 ### Prerequisiti
-1.  **Flutter SDK** installato e configurato.
+1.  **Flutter SDK** installato e configurato (consigliato stable channel).
 2.  Dispositivo Android connesso (Debug USB attivo).
 3.  **API Key di Google Gemini** (ottenibile da Google AI Studio).
 
-### Configurazione
-1.  Clonare il repository.
-2.  Eseguire `flutter pub get` per installare le dipendenze.
-3.  Avviare l'app sul dispositivo.
-4.  Al primo avvio, inserire la propria API Key nelle Impostazioni (icona ingranaggio nel Drawer).
+### Metodo Consigliato (Script Automatico)
+Poiché su Windows lo strumento di Flutter può dare falsi positivi durante la build (segnalando errori anche se l'APK è stato creato), abbiamo creato uno script che automatizza tutto:
 
-### Build (Nota Bene)
-Se riscontri problemi con `flutter run`, usa la procedura manuale:
+1.  Apri il terminale nella cartella del progetto.
+2.  Esegui:
+    ```powershell
+    .\install_app.ps1
+    ```
+    *(Se hai errori di permessi, usa: `powershell -ExecutionPolicy Bypass -File .\install_app.ps1`)*
+
+### Metodo Manuale
+Se preferisci il metodo classico:
 ```bash
-flutter build apk --debug
-adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+# 1. Installa le dipendenze
+flutter pub get
+
+# 2. Compila (ignora eventuali errori finali "Gradle build failed to produce .apk")
+flutter build apk --release
+
+# 3. Installa via ADB
+adb install -r android/app/build/outputs/apk/release/app-release.apk
 ```
+
+---
+
+## 🏗️ Architettura Tecnica
+
+Il progetto segue un'architettura modulare per garantire manutenibilità:
+
+*   `lib/models`: **Definizioni Dati (POJO)**. Classi pure come `TranscriptionNote` che gestiscono solo la serializzazione JSON.
+*   `lib/services`: **Logica di Business**.
+    *   `GeminiService`: Gestisce l'orchestrazione delle chiamate AI.
+        *   **Modelli:** Utilizza **Gemini 2.5 Flash** per compiti rapidi e **Gemini 3 Pro Preview** per ragionamenti complessi (Aula, Meeting PRO, Domande).
+        *   **Logica Fallback:** Downgrade automatico a Flash se Pro è sovraccarico.
+    *   `StorageService`: Gestisce il file system locale.
+*   `lib/screens`: **Interfaccia Utente**. Layout reattivi basati su `Column` e `Flex` (abbandonato `Stack` posizionale per stabilità).
+*   `lib/widgets`: **Componenti**. `AudioWaveform` visualizza l'ampiezza in tempo reale.
+
+**Specifiche Audio:**
+*   Codec: **AAC LC** (MPEG-4 Audio)
+*   Bitrate: **128 kbps** (Ottimale per la voce)
+*   Sample Rate: **44.1 kHz**
+*   **AutoGain:** Attivo dinamicamente in modalità "Conferenza".
+
+---
+
+## ⚠️ Diario di Sviluppo & Risoluzione Problemi
+
+Questa sezione documenta le sfide tecniche significative incontrate durante lo sviluppo.
+
+### 1. Il Problema "Ghost APK" su Windows 👻
+*   **Sintomo:** `flutter run` fallisce dicendo che non trova l'APK appena compilato.
+*   **Causa:** Lentezza del file system di Windows nel rilasciare il lock sui file generati, che confonde il tool CLI di Flutter.
+*   **Soluzione:** Usare lo script `install_app.ps1` che verifica l'esistenza del file fisicamente e usa `adb` direttamente.
+
+### 2. Integrazione "Direct Share" vs Importazione
+*   **Sfida:** Permettere la condivisione diretta da WhatsApp all'app.
+*   **Stato:** Funzionalità rimossa a favore dell'**Importazione In-App**. L'integrazione nativa richiedeva dipendenze Android troppo recenti (Java 17+) che andavano in conflitto con la stabilità del build system attuale. L'importazione manuale è risultata più affidabile.
+
+### 3. Gestione MIME Types
+*   **Soluzione:** Implementata logica custom in `GeminiService` per forzare il MIME type corretto (es. `audio/ogg`) per i file `.opus` di WhatsApp, che altrimenti venivano rifiutati dalle API di Gemini.
+
+### 4. Aggiornamento v1.1 (Audio Distante & UI) 📢
+*   **Problema:** In ambienti grandi (ad esempio le aule), la cancellazione rumore standard "tagliava" la voce distante considerandola rumore di fondo.
+*   **Soluzione:** Introdotta modalità "Conferenza" che abilita l'`autoGain` e disabilita filtri aggressivi.
+*   **Miglioramento UI:** Ridisegnata la Home con layout a colonna stabile e pulsanti modalità visibili (niente più scroll orizzontale nascosto).
+*   **Fix WhatsApp:** L'export ora genera un file `.txt` invece di passare testo grezzo, aggirando il limite caratteri di Android/WhatsApp.
 
 ---
 
 ## 🔮 Roadmap (To-Do)
 
+*   [x] **Tagging Automatico:** Categorizzazione delle note tramite AI (#Tag).
+*   [x] **Ricerca Avanzata:** Ricerca per titolo, contenuto e tag.
 *   [ ] **Esportazione PDF:** Generazione di documenti formattati per la stampa/condivisione.
-*   [ ] **Backup Cloud:** Integrazione opzionale con Google Drive per salvare i JSON delle note.
-*   [ ] **Ricerca Full-Text:** Possibilità di cercare testo all'interno delle note passate.
-*   [ ] **Tagging Automatico:** Categorizzazione delle note tramite AI (es. #Lavoro, #Personale).
+*   [ ] **Backup Cloud:** Integrazione opzionale (es. Google Drive) per sincronizzare i JSON delle note.
+*   [ ] **Player Audio Integrato:** Possibilità di riascoltare l'audio originale associato alla trascrizione (richiede storage permanente dell'audio).

@@ -6,6 +6,7 @@ enum TranscriptionMode {
   verbatim,
   whatsapp,
   question,
+  lecture, // Nuova modalità per ambienti grandi
 }
 
 extension TranscriptionModeExtension on TranscriptionMode {
@@ -16,7 +17,7 @@ extension TranscriptionModeExtension on TranscriptionMode {
       case TranscriptionMode.email:
         return 'Email Pro';
       case TranscriptionMode.meeting:
-        return 'Meeting/To-Do';
+        return 'Meeting';
       case TranscriptionMode.meetingPro:
         return 'Meeting PRO';
       case TranscriptionMode.verbatim:
@@ -25,6 +26,8 @@ extension TranscriptionModeExtension on TranscriptionMode {
         return 'WhatsApp';
       case TranscriptionMode.question:
         return 'Domanda';
+      case TranscriptionMode.lecture:
+        return 'Conferenza / Aula';
     }
   }
 
@@ -135,16 +138,21 @@ Mantieni il testo fluido e veloce da leggere.
       case TranscriptionMode.question:
         return """
 $baseInstruction
-CONTESTO UTENTE:
-Sei l'assistente di Giovanni (Pordenone), studente di Ing. Informatica a Padova.
-Interessi: IT, coding, cybersecurity, reti, basket.
-Hardware: HP ZBook 15 G6 (i7-9850H, 32GB RAM, Quadro T2000, Win 11 Pro).
-Tieni conto del suo background tecnico e del suo hardware nelle risposte.
-
 ISTRUZIONI CONTENUTO:
 Rispondi alla domanda o richiesta contenuta nell'audio. 
 Sii preciso, diretto e utile. Se l'audio chiede informazioni, forniscile. 
 Se chiede un'opinione o un'analisi, elaborala in modo strutturato.
+        """;
+
+      case TranscriptionMode.lecture:
+        return """
+$baseInstruction
+ISTRUZIONI CONTENUTO:
+L'audio proviene da un ambiente grande (es. chiesa, aula magna) e potrebbe presentare riverbero o voce distante.
+Il tuo compito è filtrare mentalmente il rumore ambientale e concentrarti sul discorso principale (predica, lezione, conferenza).
+Ricostruisci il filo logico del discorso.
+Fornisci un riassunto esaustivo dei concetti espressi, organizzato per punti logici.
+Se ci sono passaggi poco chiari a causa dell'audio, cerca di dedurli dal contesto o segnala (in corsivo) che l'audio era confuso in quel punto.
         """;
     }
   }

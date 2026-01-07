@@ -113,7 +113,11 @@ class GeminiService {
     // Non serve più selezionare manualmente
   }
 
-  Future<String> transcribeAndSummarize(String audioPath, {TranscriptionMode mode = TranscriptionMode.standard}) async {
+  Future<String> transcribeAndSummarize(String audioPath, {
+    TranscriptionMode mode = TranscriptionMode.standard,
+    List<String> existingTags = const [],
+    String? userContext,
+  }) async {
     final keys = await getAllKeys();
     if (keys.isEmpty) {
       throw Exception("Nessuna API Key inserita. Vai nelle impostazioni.");
@@ -136,13 +140,16 @@ class GeminiService {
       String modelName = _standardModel;
       bool tryingAdvanced = false;
 
-      if (mode == TranscriptionMode.question || mode == TranscriptionMode.meetingPro) {
+      // Usiamo il modello avanzato per compiti complessi o audio difficili (Lecture)
+      if (mode == TranscriptionMode.question || 
+          mode == TranscriptionMode.meetingPro || 
+          mode == TranscriptionMode.lecture) {
         modelName = _advancedModel;
         tryingAdvanced = true;
       }
 
       try {
-        return await _performTranscription(audioPath, currentKey.key, modelName, mode);
+        return await _performTranscription(audioPath, currentKey.key, modelName, mode, existingTags, userContext);
       } catch (e) {
         final errorStr = e.toString();
         
@@ -155,7 +162,7 @@ class GeminiService {
            
            try {
              // Riprova subito con lo stesso audio e stessa chiave, ma modello standard
-             return await _performTranscription(audioPath, currentKey.key, _standardModel, mode);
+             return await _performTranscription(audioPath, currentKey.key, _standardModel, mode, existingTags, userContext);
            } catch (e2) {
              // Se fallisce ANCHE lo standard, controlliamo se è un problema di quota
              final errorStr2 = e2.toString();
@@ -207,7 +214,14 @@ class GeminiService {
     return err.contains('quota') || err.contains('exceeded') || err.contains('429');
   }
 
-  Future<String> _performTranscription(String audioPath, String apiKey, String modelName, TranscriptionMode mode) async {
+  Future<String> _performTranscription(
+    String audioPath, 
+    String apiKey, 
+    String modelName, 
+    TranscriptionMode mode,
+    List<String> existingTags,
+    String? userContext,
+  ) async {
     final model = GenerativeModel(
       model: modelName,
       apiKey: apiKey,
@@ -220,7 +234,32 @@ class GeminiService {
     final audioBytes = await file.readAsBytes();
 
     final mimeType = _getMimeType(audioPath);
-    final prompt = mode.promptInstruction;
+    
+    // Costruzione del Prompt con Logica "Dynamic Suggestion" per i Tag
+    final sb = StringBuffer();
+    sb.write(mode.promptInstruction);
+
+    // INJECTION DEL CONTESTO UTENTE (Solo per modalità domanda, ma il parametro è generico se si volesse estendere)
+    if (mode == TranscriptionMode.question && userContext != null && userContext.isNotEmpty) {
+      sb.writeln("\n\nCONTESTO UTENTE AGGIUNTIVO:");
+      sb.writeln(userContext);
+      sb.writeln("Tieni conto di questo contesto specifico per formulare la risposta.");
+    }
+    
+    sb.writeln("\n\n*** ISTRUZIONI PER I TAG (IMPORTANTE) ***");
+    sb.writeln("Alla fine assoluta della risposta, genera una lista di 3-5 tag pertinenti.");
+    
+    if (existingTags.isNotEmpty) {
+      sb.writeln("Ecco una lista di tag già usati dall'utente: ${existingTags.join(', ')}.");
+      sb.writeln("Usa questi tag se sono rilevanti per mantenere consistenza, altrimenti creane di nuovi.");
+    } else {
+      sb.writeln("Genera nuovi tag rilevanti.");
+    }
+    
+    sb.writeln("Il formato DEVE essere esattamente (senza altro testo dopo):");
+    sb.writeln("---TAGS: Tag1, Tag2, Tag3");
+
+    final prompt = sb.toString();
 
     final content = [
       Content.multi([

@@ -14,7 +14,7 @@ class StorageService {
     return notesDir.path;
   }
 
-  Future<void> saveNote(String title, String content) async {
+  Future<void> saveNote(String title, String content, {List<String> tags = const []}) async {
     final dirPath = await _getDirPath();
     final id = const Uuid().v4();
     final note = TranscriptionNote(
@@ -22,10 +22,26 @@ class StorageService {
       title: title,
       content: content,
       date: DateTime.now(),
+      tags: tags,
     );
 
     final file = File('$dirPath/note_$id.json');
     await file.writeAsString(jsonEncode(note.toJson()));
+  }
+
+  /// Recupera la lista di tutti i tag unici utilizzati nelle note salvate.
+  /// Utile per fornire contesto a Gemini ("Dynamic Suggestion").
+  Future<List<String>> getAllUniqueTags() async {
+    final notes = await getAllNotes();
+    final Set<String> uniqueTags = {};
+    
+    for (var note in notes) {
+      uniqueTags.addAll(note.tags);
+    }
+    
+    // Ordina alfabeticamente per pulizia
+    final sortedTags = uniqueTags.toList()..sort();
+    return sortedTags;
   }
 
   Future<List<TranscriptionNote>> getAllNotes() async {

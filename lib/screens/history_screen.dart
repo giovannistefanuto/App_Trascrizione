@@ -1,6 +1,8 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:intl/intl.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import '../models/transcription_note.dart';
 import '../services/storage_service.dart';
@@ -72,21 +74,20 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
     setState(() {
       _filteredNotes = _allNotes.where((note) {
+        final matchesTags = note.tags.any((tag) => tag.toLowerCase().contains(lowerQuery));
         return note.title.toLowerCase().contains(lowerQuery) || 
-               note.content.toLowerCase().contains(lowerQuery);
+               note.content.toLowerCase().contains(lowerQuery) ||
+               matchesTags;
       }).toList();
 
       // ORDINAMENTO PER PRIORITÀ
-      // 1. Match nel Titolo (più importante)
-      // 2. Data (più recente)
       _filteredNotes.sort((a, b) {
         final aTitleMatch = a.title.toLowerCase().contains(lowerQuery);
         final bTitleMatch = b.title.toLowerCase().contains(lowerQuery);
 
-        if (aTitleMatch && !bTitleMatch) return -1; // A vince
-        if (!aTitleMatch && bTitleMatch) return 1;  // B vince
+        if (aTitleMatch && !bTitleMatch) return -1; 
+        if (!aTitleMatch && bTitleMatch) return 1;
         
-        // Se entrambi hanno match nel titolo (o nessuno dei due), vince la data
         return b.date.compareTo(a.date);
       });
     });
@@ -108,14 +109,14 @@ class _HistoryScreenState extends State<HistoryScreen> {
     });
   }
 
-  // --- AZIONI SELEZIONE (Invariate nella logica, adattate alla _filteredNotes) ---
+  // --- AZIONI SELEZIONE ---
 
   void _toggleSelectionMode() {
     setState(() {
       _isSelectionMode = !_isSelectionMode;
       _selectedIds.clear();
       if (_isSelectionMode) {
-        _isSearching = false; // La selezione disattiva la ricerca visiva (ma mantiene il filtro)
+        _isSearching = false; 
       }
     });
   }
@@ -147,7 +148,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
     final confirm = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text("Elimina Note"),
+        title: const Text("Elimina Nota"),
         content: Text("Vuoi eliminare ${_selectedIds.length} note selezionate?"),
         actions: [
           TextButton(
@@ -189,7 +190,14 @@ class _HistoryScreenState extends State<HistoryScreen> {
       buffer.writeln("\n-------------------\n");
     }
 
-    await Share.share(buffer.toString(), subject: "Raccolta Note Trascritte");
+    // Crea file temporaneo
+    final directory = await getTemporaryDirectory();
+    final path = '${directory.path}/raccolta_note.txt';
+    final file = File(path);
+    await file.writeAsString(buffer.toString());
+
+    // Condividi file
+    await Share.shareXFiles([XFile(path)], text: "Raccolta Note Trascritte");
     
     setState(() {
       _isSelectionMode = false;
@@ -201,12 +209,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        // GESTIONE TITOLO APPBAR (Titolo vs TextField vs Info Selezione)
         leading: _isSelectionMode 
           ? IconButton(icon: const Icon(Icons.close), onPressed: _toggleSelectionMode)
           : (_isSearching 
               ? IconButton(icon: const Icon(Icons.arrow_back), onPressed: _stopSearch)
-              : null), // Hamburger default
+              : null), 
         
         title: _isSelectionMode
           ? Text("${_selectedIds.length} selezionati")
@@ -215,7 +222,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   controller: _searchController,
                   autofocus: true,
                   decoration: const InputDecoration(
-                    hintText: "Cerca note...",
+                    hintText: "Cerca note o tag...",
                     border: InputBorder.none,
                     hintStyle: TextStyle(color: Colors.black54),
                   ),
@@ -224,7 +231,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 )
               : const Text('Trascrizioni Salvate')) ,
         
-        // GESTIONE AZIONI APPBAR
         actions: _isSelectionMode
           ? [
               IconButton(icon: const Icon(Icons.select_all), onPressed: _selectAll, tooltip: "Seleziona Tutto"),
@@ -293,13 +299,39 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
-                    subtitle: Text(
-                      dateStr, 
-                      style: TextStyle(
-                        color: (_isSearching && note.title.toLowerCase().contains(_currentQuery.toLowerCase())) 
-                          ? Theme.of(context).primaryColor // Evidenzia visivamente se matcha il titolo
-                          : null
-                      ),
+                    subtitle: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          dateStr, 
+                          style: TextStyle(
+                            color: (_isSearching && note.title.toLowerCase().contains(_currentQuery.toLowerCase())) 
+                              ? Theme.of(context).primaryColor 
+                              : null
+                          ),
+                        ),
+                        if (note.tags.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Wrap(
+                            spacing: 4,
+                            runSpacing: 4,
+                            children: note.tags.take(4).map((tag) => Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: Text(
+                                tag,
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            )).toList(),
+                          ),
+                        ],
+                      ],
                     ),
                     trailing: _isSelectionMode 
                       ? null 
@@ -308,7 +340,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       if (_isSelectionMode) {
                         _toggleSelection(note.id);
                       } else {
-                        // Navigazione al dettaglio
                         final result = await Navigator.push(
                           context,
                           MaterialPageRoute(
@@ -322,7 +353,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     },
                     onLongPress: () {
                       if (!_isSelectionMode) {
-                        // Entriamo in selezione anche durante la ricerca
                         _toggleSelectionMode();
                         _toggleSelection(note.id);
                       }
@@ -368,9 +398,18 @@ class NoteDetailScreen extends StatelessWidget {
     }
   }
 
-  void _shareNote() {
+  Future<void> _shareNote() async {
     final String textToShare = "${note.title}\n\n${note.content}";
-    Share.share(textToShare, subject: note.title);
+    
+    final directory = await getTemporaryDirectory();
+    // Sanificazione nome file
+    final safeTitle = note.title.replaceAll(RegExp(r'[^\w\s]+'), '').replaceAll(' ', '_');
+    final path = '${directory.path}/$safeTitle.txt';
+    
+    final file = File(path);
+    await file.writeAsString(textToShare);
+
+    await Share.shareXFiles([XFile(path)], text: note.title);
   }
 
   @override
@@ -394,10 +433,41 @@ class NoteDetailScreen extends StatelessWidget {
           ),
         ],
       ),
-      body: Markdown(
-        data: note.content,
-        selectable: true,
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+           if (note.tags.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: note.tags.map((tag) => Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.primaryContainer,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.2)),
+                  ),
+                  child: Text(
+                    "#$tag",
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: Theme.of(context).colorScheme.onPrimaryContainer,
+                    ),
+                  ),
+                )).toList(),
+              ),
+            ),
+          Expanded(
+            child: Markdown(
+              data: note.content,
+              selectable: true,
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
+            ),
+          ),
+        ],
       ),
       floatingActionButton: Column(
         mainAxisSize: MainAxisSize.min,

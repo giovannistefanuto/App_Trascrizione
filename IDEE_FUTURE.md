@@ -5,6 +5,7 @@ Questo documento raccoglie le proposte per le prossime versioni dell'app, analiz
 ---
 
 ## 1. Ricerca Globale (Full-Text Search) 🔍
+*   **Stato:** ✅ Implementato.
 *   **Problema:** Con l'aumentare delle note (50+), diventa difficile ritrovare informazioni specifiche scorrendo cronologicamente.
 *   **Soluzione:** Implementare una barra di ricerca nella `HistoryScreen`.
 *   **Dettagli Tecnici:** Filtro in tempo reale della lista `_notes` confrontando la stringa di ricerca con `note.title` e `note.content` (case-insensitive).
@@ -26,6 +27,7 @@ Questo documento raccoglie le proposte per le prossime versioni dell'app, analiz
 ---
 
 ## 3. Importazione File Audio Esterni 📂
+*   **Stato:** ✅ Implementato.
 *   **Problema:** L'app può elaborare solo l'audio registrato internamente. Audio di WhatsApp, Telegram o registrazioni di sistema rimangono esclusi.
 *   **Soluzione:** Aggiungere un'azione "Importa Audio" nel menu o nella Home.
 *   **Dettagli Tecnici:** Utilizzo del pacchetto `file_picker` per selezionare file `.mp3` o `.m4a` oppure `.opus` e inviarli al `GeminiService`.

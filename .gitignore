@@ -92,3 +92,9 @@ app.*.map.json
 *.pem
 google-services.json
 GoogleService-Info.plist
+
+# File di testo txt temporanei
+*.txt~
+
+# File di documentazione temporanei
+DISCUSSIONE_CLOUD.md
