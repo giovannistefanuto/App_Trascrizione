@@ -91,9 +91,33 @@ class DatabaseService {
     }
 
     // 5. Connect to PowerSync for cloud sync
+    // We initially connect
     _db.connect(connector: SupabaseConnector(supabase));
 
+    // 6. SETUP AUTH LISTENER (CRITICAL FOR SYNC STABILITY)
+    // This ensures that if the token refreshes or user changes, we update the connection
+    supabase.auth.onAuthStateChange.listen((data) async {
+      final event = data.event;
+      if (event == AuthChangeEvent.signedIn || event == AuthChangeEvent.tokenRefreshed) {
+        print("🔄 Auth Event: $event. Refreshing PowerSync connection...");
+        if (_db.connected) {
+          await _db.disconnect();
+        }
+        _db.connect(connector: SupabaseConnector(supabase));
+        await _reassignLocalData();
+      } else if (event == AuthChangeEvent.signedOut) {
+         // On sign out, maybe go back to anon?
+         // For now, just disconnect to stop syncing user data
+         await _db.disconnect();
+      }
+    });
+
+    // Ensure any legacy/orphan data is assigned to current user
+    await _reassignLocalData();
+
     _initialized = true;
+    
+    print("✅ DatabaseService Initialized. User ID: ${supabase.auth.currentUser?.id}");
   }
 
   PowerSyncDatabase get db {
@@ -102,4 +126,62 @@ class DatabaseService {
     }
     return _db;
   }
+  
+  // --- Auth Methods ---
+  
+  User? get currentUser => Supabase.instance.client.auth.currentUser;
+  String? get currentUserId => currentUser?.id;
+
+  Future<void> signIn(String email, String password) async {
+    final supabase = Supabase.instance.client;
+    await supabase.auth.signInWithPassword(email: email, password: password);
+    // Re-connect to update the token in PowerSync
+    _db.disconnect(); // Disconnect current
+    _db.connect(connector: SupabaseConnector(supabase)); // Reconnect with new user context
+    await _reassignLocalData();
+  }
+  
+  Future<void> signUp(String email, String password) async {
+    final supabase = Supabase.instance.client;
+    await supabase.auth.signUp(email: email, password: password);
+    // Auto-login often happens after signup, but we ensure connection refresh
+    _db.disconnect();
+    _db.connect(connector: SupabaseConnector(supabase));
+    await _reassignLocalData();
+  }
+
+  Future<void> signOut() async {
+    final supabase = Supabase.instance.client;
+    await supabase.auth.signOut();
+    // Revert to anonymous or just disconnect? 
+    // Usually we might want to go back to anon, but for now let's just stay disconnected or anon
+    await supabase.auth.signInAnonymously();
+    _db.disconnect();
+    _db.connect(connector: SupabaseConnector(supabase));
+  }
+
+  /// Critical: Updates local notes to belong to the currently logged-in user.
+  /// This ensures notes created before login (anon) are synced to the new account.
+  Future<void> _reassignLocalData() async {
+    final userId = Supabase.instance.client.auth.currentUser?.id;
+    if (userId == null) return;
+    
+    print("🔄 Reassigning local notes to user: $userId");
+    
+    try {
+      await _db.execute(
+        'UPDATE transcripts SET user_id = ? WHERE user_id IS NULL',
+        [userId]
+      );
+      print("✅ Reassignment complete.");
+    } catch (e) {
+      print("⚠️ Error reassigning notes: $e");
+    }
+  }
+  
+  /// Exposes the sync status stream for UI debugging
+  Stream<SyncStatus> get syncStatus => _db.statusStream;
+  
+  /// Exposes the current status immediately
+  SyncStatus get currentStatus => _db.currentStatus;
 }

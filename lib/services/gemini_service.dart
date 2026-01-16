@@ -239,11 +239,11 @@ class GeminiService {
     final sb = StringBuffer();
     sb.write(mode.promptInstruction);
 
-    // INJECTION DEL CONTESTO UTENTE (Solo per modalità domanda, ma il parametro è generico se si volesse estendere)
-    if (mode == TranscriptionMode.question && userContext != null && userContext.isNotEmpty) {
-      sb.writeln("\n\nCONTESTO UTENTE AGGIUNTIVO:");
+    // INJECTION DEL CONTESTO UTENTE (Per modalità Domanda e Ripetizione)
+    if ((mode == TranscriptionMode.question || mode == TranscriptionMode.repeato) && userContext != null && userContext.isNotEmpty) {
+      sb.writeln("\n\nCONTESTO UTENTE / PRECEDENTE:");
       sb.writeln(userContext);
-      sb.writeln("Tieni conto di questo contesto specifico per formulare la risposta.");
+      sb.writeln("Usa queste informazioni per contestualizzare l'analisi dell'audio corrente.");
     }
     
     sb.writeln("\n\n*** ISTRUZIONI PER I TAG (IMPORTANTE) ***");

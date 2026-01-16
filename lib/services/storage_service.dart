@@ -16,17 +16,26 @@ class StorageService {
   }
 
   Future<void> saveNote(String title, String content, {List<String> tags = const []}) async {
-    final id = const Uuid().v4();
-    final dateStr = DateTime.now().toIso8601String();
-    final tagsStr = tags.join(','); // Flatten list for SQLite
+    try {
+      final id = const Uuid().v4();
+      final dateStr = DateTime.now().toIso8601String();
+      final userId = _dbService.currentUserId;
+      final tagsStr = tags.join(','); 
 
-    await _dbService.db.execute(
-      '''
-      INSERT INTO transcripts (id, title, content, created_at, tags, is_legacy, user_id)
-      VALUES (?, ?, ?, ?, ?, 0, NULL)
-      ''',
-      [id, title, content, dateStr, tagsStr],
-    );
+      print("💾 Saving Note: $title (User: $userId)");
+
+      await _dbService.db.execute(
+        '''
+        INSERT INTO transcripts (id, title, content, created_at, tags, is_legacy, user_id)
+        VALUES (?, ?, ?, ?, ?, 0, ?)
+        ''',
+        [id, title, content, dateStr, tagsStr, userId],
+      );
+      print("✅ Note saved successfully: $id");
+    } catch (e) {
+      print("❌ CRITICAL ERROR SAVING NOTE: $e");
+      throw e;
+    }
   }
 
   /// Recupera la lista di tutti i tag unici utilizzati nelle note salvate.
@@ -52,19 +61,40 @@ class StorageService {
   }
 
   Future<List<TranscriptionNote>> getAllNotes() async {
-    // Get from DB
-    final result = await _dbService.db.getAll('SELECT * FROM transcripts ORDER BY created_at DESC');
+    try {
+      // Get from DB
+      final result = await _dbService.db.getAll('SELECT * FROM transcripts ORDER BY created_at DESC');
+      print("📂 Loaded ${result.length} notes from DB.");
 
-    return result.map((row) {
-      // Map SQLite Row back to Dart Object
-      return TranscriptionNote(
-        id: row['id'] as String,
-        title: row['title'] as String,
-        content: row['content'] as String,
-        date: DateTime.parse(row['created_at'] as String),
-        tags: (row['tags'] as String?)?.split(',') ?? [], // Handle null or empty tags
-      );
-    }).toList();
+      return result.map((row) {
+        // Map SQLite Row back to Dart Object
+        return TranscriptionNote(
+          id: row['id'] as String,
+          title: row['title'] as String,
+          content: row['content'] as String,
+          date: DateTime.parse(row['created_at'] as String),
+          tags: (row['tags'] as String?)?.split(',').where((t) => t.isNotEmpty).toList() ?? [], 
+        );
+      }).toList();
+    } catch (e) {
+      print("❌ ERROR LOADING NOTES: $e");
+      return [];
+    }
+  }
+
+  /// Streams updates from the database in real-time.
+  Stream<List<TranscriptionNote>> watchAllNotes() {
+    return _dbService.db.watch('SELECT * FROM transcripts ORDER BY created_at DESC').map((rows) {
+      return rows.map((row) {
+        return TranscriptionNote(
+          id: row['id'] as String,
+          title: row['title'] as String,
+          content: row['content'] as String,
+          date: DateTime.parse(row['created_at'] as String),
+          tags: (row['tags'] as String?)?.split(',').where((t) => t.isNotEmpty).toList() ?? [], 
+        );
+      }).toList();
+    });
   }
 
   Future<void> deleteNote(String id) async {

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
@@ -44,6 +45,16 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   // Contesto utente per modalità "Domanda"
   String? _userContext;
   static const String _userContextKey = 'gemini_user_context';
+
+  // --- REPEATO (STUDY MODE) STATE ---
+  Timer? _repeatoTimer;
+  int _repeatoChunkCount = 0;
+  final List<String> _repeatoProcessingQueue = [];
+  bool _isRepeatoBackgroundProcessing = false; 
+  final StringBuffer _repeatoFullLog = StringBuffer(); // Accumula i report dei vari chunk
+  String _repeatoLastSummary = ""; // Per il contesto rolling
+  String _repeatoSpecificContext = ""; // Materia, Esame, etc.
+  static const int _chunkDurationMinutes = 10; // DURATA CHUNK (10 min)
 
   @override
   void initState() {
@@ -98,6 +109,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
 
   @override
   void dispose() {
+    _repeatoTimer?.cancel();
     _audioRecorder.dispose();
     super.dispose();
   }
@@ -175,7 +187,86 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
       _showNoKeyDialog();
       return;
     }
-    _startRecording();
+
+    if (_selectedMode == TranscriptionMode.repeato) {
+      if (!mounted) return;
+      _showRepeatoSetupDialog();
+    } else {
+      _startRecording();
+    }
+  }
+
+  void _showRepeatoSetupDialog() {
+    final TextEditingController subjectController = TextEditingController();
+    final TextEditingController detailsController = TextEditingController();
+    
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        title: const Text("Modalità Ripetizione 🎓"),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                "In questa modalità l'app registrerà in continuo (a blocchi di 10 min) e analizzerà la tua esposizione mentre parli.\n\nDammi un po' di contesto:",
+                style: TextStyle(fontSize: 14),
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: subjectController,
+                decoration: const InputDecoration(
+                  labelText: "Materia / Argomento",
+                  hintText: "Es. Storia Medievale",
+                  border: OutlineInputBorder(),
+                  prefixIcon: Icon(Icons.book),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: detailsController,
+                maxLines: 2,
+                decoration: const InputDecoration(
+                  labelText: "Dettagli Esame / Obiettivo",
+                  hintText: "Es. Esame orale con il Prof. Rossi, focus sulle date.",
+                  border: OutlineInputBorder(),
+                  prefixIcon: Icon(Icons.info_outline),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text("Annulla"),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (subjectController.text.trim().isEmpty) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text("Inserisci almeno la materia!")),
+                );
+                return;
+              }
+              
+              setState(() {
+                _repeatoSpecificContext = "Materia: ${subjectController.text}\nDettagli: ${detailsController.text}";
+                _repeatoChunkCount = 0;
+                _repeatoFullLog.clear();
+                _repeatoLastSummary = "";
+                _repeatoProcessingQueue.clear();
+              });
+              
+              Navigator.pop(context);
+              _startRecording();
+            },
+            child: const Text("Inizia Sessione"),
+          ),
+        ],
+      ),
+    );
   }
 
   void _showNoKeyDialog() {
@@ -253,6 +344,15 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
 
     await _audioRecorder.start(config, path: filePath);
 
+    // AVVIO TIMER PER MODALITÀ RIPETIZIONE
+    if (_selectedMode == TranscriptionMode.repeato) {
+      _repeatoTimer?.cancel();
+      _repeatoTimer = Timer.periodic(const Duration(minutes: _chunkDurationMinutes), (timer) {
+        _onRepeatoTick();
+      });
+      _repeatoChunkCount = 1; // Inizia il primo chunk
+    }
+
     setState(() {
       _isRecording = true;
       _isPaused = false;
@@ -282,27 +382,88 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
     }
   }
 
+  Future<void> _onRepeatoTick() async {
+    if (!_isRecording || _isPaused) return; // Se è in pausa, il timer continua ma non spezziamo (o dovremmo?) Per ora ignoriamo.
+
+    try {
+      // 1. Stop rapido
+      final path = await _audioRecorder.stop();
+      if (path == null) return;
+
+      // 2. Start immediato nuovo chunk
+      final dir = await getApplicationDocumentsDirectory();
+      final timestamp = DateFormat('yyyyMMdd_HHmmss').format(DateTime.now());
+      final newFilePath = '${dir.path}/rec_$timestamp.m4a';
+      
+      // Usa la stessa config di prima
+      // Nota: duplicazione logica config, per brevità usiamo standard qui, ma ideale rifattorizzare
+      const config = RecordConfig(encoder: AudioEncoder.aacLc, bitRate: 128000, sampleRate: 44100); 
+      await _audioRecorder.start(config, path: newFilePath);
+      
+      setState(() {
+         _repeatoChunkCount++;
+      });
+
+      // 3. Processa il vecchio file in background
+      _processAudioFile(path, isBackground: true);
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+           SnackBar(content: Text("Blocco ${_repeatoChunkCount-1} salvato. Analisi in corso...")),
+        );
+      }
+    } catch (e) {
+      print("Errore Repeato Tick: $e");
+    }
+  }
+
   Future<void> _stopAndProcess() async {
+    // Cancelliamo il timer se attivo
+    _repeatoTimer?.cancel();
+    _repeatoTimer = null;
+
     try {
       final path = await _audioRecorder.stop();
       
-      // Rilascia lo schermo, ora può spegnersi se vuole
+      // Rilascia lo schermo
       await WakelockPlus.disable();
 
       if (path == null) return;
 
       setState(() {
         _isRecording = false;
-        // Non settiamo _isProcessing subito a true globale se vogliamo gestire errori finemente,
-        // ma qui va bene.
       });
 
-      // GESTIONE FLUSSO DOMANDA (USER CONTEXT)
-      if (_selectedMode == TranscriptionMode.question) {
-        await _checkQuestionContextFlow(path);
+      // GESTIONE REPEATO - FINE SESSIONE
+      if (_selectedMode == TranscriptionMode.repeato) {
+        // Elaboriamo l'ultimo chunk (bloccante, vogliamo vedere la fine)
+        await _processAudioFile(path, isBackground: false);
+        
+        // Ora aggreghiamo e salviamo la nota FINALE
+        final fullContent = _repeatoFullLog.toString();
+        final title = "Sessione di Studio: ${_repeatoSpecificContext.split('\n').firstOrNull ?? 'Senza Titolo'}";
+        final dateStr = DateFormat('dd/MM/yyyy HH:mm').format(DateTime.now());
+        
+        // Salviamo nel DB
+        await _storageService.saveNote(
+          "$title ($dateStr)", 
+          fullContent, 
+          tags: ['Studio', 'Ripetizione']
+        );
+
+        setState(() {
+           _resultTitle = title;
+           _resultContent = fullContent;
+           _isProcessing = false;
+        });
+
       } else {
-        // Avvia elaborazione sicura standard
-        await _processAudioFile(path);
+        // FLUSSO STANDARD O DOMANDA
+        if (_selectedMode == TranscriptionMode.question) {
+          await _checkQuestionContextFlow(path);
+        } else {
+          await _processAudioFile(path);
+        }
       }
 
     } catch (e) {
@@ -310,7 +471,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
         _isRecording = false;
         _errorMessage = "Errore arresto registrazione: $e";
       });
-      await WakelockPlus.disable(); // Sicurezza
+      await WakelockPlus.disable();
     }
   }
 
@@ -450,22 +611,39 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
   }
 
   /// Logica centrale di elaborazione: Invia a Gemini -> Salva Nota -> Cancella Audio (Opzionale)
-  Future<void> _processAudioFile(String path, {bool isRecovery = false, bool shouldDelete = true, String? userContext}) async {
+  Future<void> _processAudioFile(String path, {bool isRecovery = false, bool shouldDelete = true, String? userContext, bool isBackground = false}) async {
     setState(() {
-      _isProcessing = true;
-      // Se è un recupero, mostriamo un messaggio diverso magari, ma per ora standard
+      if (isBackground) {
+        _isRepeatoBackgroundProcessing = true;
+      } else {
+        _isProcessing = true;
+      }
     });
 
     try {
       // 0. Recupera tag esistenti per suggerimento dinamico
       final existingTags = await _storageService.getAllUniqueTags();
 
+      // Preparazione contesto per Repeato
+      String? finalContext = userContext;
+      if (_selectedMode == TranscriptionMode.repeato) {
+        // Combina: Contesto Utente Iniziale + Riassunto Chunk Precedente
+        final sb = StringBuffer();
+        if (_repeatoSpecificContext.isNotEmpty) {
+          sb.writeln("CONTESTO GENERALE: $_repeatoSpecificContext");
+        }
+        if (_repeatoLastSummary.isNotEmpty) {
+          sb.writeln("RIASSUNTO PARTE PRECEDENTE: $_repeatoLastSummary");
+        }
+        finalContext = sb.toString();
+      }
+
       // 1. Invia a Gemini
       final fullText = await _geminiService.transcribeAndSummarize(
         path, 
         mode: _selectedMode,
         existingTags: existingTags,
-        userContext: userContext, // Passiamo il contesto opzionale
+        userContext: finalContext, 
       );
 
       // 2. Parsing Risultato (Estrazione Tag e Contenuto)
@@ -481,7 +659,6 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
           final tagsStr = parts[1].trim();
           tags = tagsStr.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
         } else {
-          // Caso in cui il separatore c'è ma non c'è testo dopo
           content = parts[0].trim();
         }
       }
@@ -490,7 +667,6 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
       final cleanLines = content.split('\n');
       if (cleanLines.isNotEmpty) {
         final firstLine = cleanLines.first.trim();
-        // Rimuove eventuali marcatori markdown dal titolo se presenti (es ## Titolo)
         title = firstLine.replaceAll(RegExp(r'^#+\s*'), '');
         
         if (title.isNotEmpty) {
@@ -504,8 +680,26 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
         }
       }
 
-      // 3. Salvataggio Nota nel DB/JSON
-      await _storageService.saveNote(title, content, tags: tags);
+      // GESTIONE REPEATO: Accumulo invece di sovrascrittura immediata
+      if (_selectedMode == TranscriptionMode.repeato) {
+        _repeatoFullLog.writeln("\n# BLOCCO ${_repeatoChunkCount} (00:${(_repeatoChunkCount-1)*10}:00 - 00:${_repeatoChunkCount*10}:00)\n");
+        _repeatoFullLog.writeln(content);
+        _repeatoFullLog.writeln("\n---\n");
+        
+        // Estrai un mini-riassunto per il prossimo contesto (molto grezzo per ora, prendiamo il blocco ARGOMENTI TRATTATI se esiste)
+        if (content.contains("ARGOMENTI TRATTATI")) {
+           final split = content.split("ARGOMENTI TRATTATI");
+           if (split.length > 1) {
+             _repeatoLastSummary = split[1].trim(); 
+           }
+        }
+        
+        // Non salviamo ancora nel DB storage principale, salviamo solo in ram/temp.
+        // Il salvataggio avverrà alla fine della sessione.
+      } else {
+        // 3. Salvataggio Nota nel DB/JSON (Standard)
+        await _storageService.saveNote(title, content, tags: tags);
+      }
 
       // 4. SUCCESSO: Cancellazione file audio originale (SOLO SE RICHIESTO)
       if (shouldDelete) {
@@ -518,9 +712,18 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
       if (!mounted) return;  
       
       setState(() {
-        _isProcessing = false;
-        _resultTitle = title;
-        _resultContent = content; // Mostra solo il contenuto pulito
+        if (isBackground) {
+          _isRepeatoBackgroundProcessing = false;
+          // Incrementa contatore chunk processati se servisse visualizzarlo
+        } else {
+          _isProcessing = false;
+          // Se NON è repeato, mostriamo il risultato. 
+          // Se è repeato e NON è background (quindi ultimo chunk), mostreremo il totale.
+          if (_selectedMode != TranscriptionMode.repeato) {
+             _resultTitle = title;
+             _resultContent = content;
+          }
+        }
         
         if (isRecovery) {
             ScaffoldMessenger.of(context).showSnackBar(
@@ -530,11 +733,18 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
       });
 
     } catch (e) {
-      // 5. ERRORE: Il file audio NON viene cancellato (se era previsto che lo fosse). Rimane lì per il prossimo avvio.
       if (!mounted) return;
       setState(() {
-        _isProcessing = false;
-        _errorMessage = "Errore trascrizione: $e\n\n${shouldDelete ? "L'audio è stato salvato in locale per riprovare." : "Il file originale non è stato modificato."}";
+        if (isBackground) {
+           _isRepeatoBackgroundProcessing = false;
+           // In background, logghiamo l'errore ma non blocchiamo tutto
+           ScaffoldMessenger.of(context).showSnackBar(
+             SnackBar(content: Text("Errore elaborazione blocco background: $e"), backgroundColor: Colors.red),
+           );
+        } else {
+          _isProcessing = false;
+          _errorMessage = "Errore trascrizione: $e\n\n${shouldDelete ? "L'audio è stato salvato in locale per riprovare." : "Il file originale non è stato modificato."}";
+        }
       });
     }
   }
@@ -574,6 +784,17 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
       _resultTitle = null;
       _errorMessage = null;
     });
+  }
+
+  Future<void> _copyResultToClipboard() async {
+    if (_resultContent == null) return;
+    final textToCopy = "${_resultTitle ?? ''}\n\n$_resultContent";
+    await Clipboard.setData(ClipboardData(text: textToCopy));
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("Trascrizione copiata negli appunti")),
+      );
+    }
   }
 
   Widget _buildModeSelector() {
@@ -638,10 +859,21 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                     children: [
                       Padding(
                         padding: const EdgeInsets.all(16.0),
-                        child: SelectableText(
-                          _resultTitle ?? "",
-                          style: Theme.of(context).textTheme.headlineSmall,
-                          textAlign: TextAlign.center,
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: SelectableText(
+                                _resultTitle ?? "",
+                                style: Theme.of(context).textTheme.headlineSmall,
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.copy),
+                              onPressed: _copyResultToClipboard,
+                              tooltip: "Copia Tutto",
+                            ),
+                          ],
                         ),
                       ),
                       const Divider(),
@@ -679,7 +911,9 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                       
                       Text(
                         _isRecording 
-                          ? (_isPaused ? "In Pausa" : "Registrazione in corso...") 
+                          ? (_isPaused 
+                              ? "In Pausa" 
+                              : "Registrazione in corso...${_selectedMode == TranscriptionMode.repeato ? '\n(Blocco $_repeatoChunkCount)' : ''}") 
                           : "Tocca il microfono per iniziare",
                         textAlign: TextAlign.center,
                         style: TextStyle(
@@ -690,6 +924,24 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                           fontWeight: FontWeight.w500,
                         ),
                       ),
+                      
+                      // INDICATORE BACKGROUND PROCESSING
+                      if (_isRecording && _isRepeatoBackgroundProcessing)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8.0),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: const [
+                              SizedBox(
+                                width: 12, 
+                                height: 12, 
+                                child: CircularProgressIndicator(strokeWidth: 2)
+                              ),
+                              SizedBox(width: 8),
+                              Text("Analisi blocco precedente...", style: TextStyle(fontSize: 12, color: Colors.grey)),
+                            ],
+                          ),
+                        ),
                       
                       if (_isRecording)
                          const Text(

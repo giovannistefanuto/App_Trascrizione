@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
@@ -31,32 +33,46 @@ class _HistoryScreenState extends State<HistoryScreen> {
   // Gestione Selezione Multipla
   bool _isSelectionMode = false;
   final Set<String> _selectedIds = {};
+  
+  // Real-time Sync
+  StreamSubscription<List<TranscriptionNote>>? _notesSubscription;
 
   @override
   void initState() {
     super.initState();
-    _refreshNotes();
+    _initRealTimeNotes();
   }
 
   @override
   void dispose() {
+    _notesSubscription?.cancel();
     _searchController.dispose();
     super.dispose();
   }
 
-  /// Ricarica le note dal disco e ri-applica eventuali filtri
-  Future<void> _refreshNotes() async {
+  /// Sottoscrizione Real-Time al database (Sostituisce _refreshNotes)
+  void _initRealTimeNotes() {
     setState(() => _isLoading = true);
-    final notes = await _storageService.getAllNotes();
     
-    if (mounted) {
-      setState(() {
-        _allNotes = notes;
-        // Se c'è una ricerca attiva, ri-applichiamo il filtro, altrimenti mostriamo tutto
-        _performSearch(_currentQuery); 
-        _isLoading = false;
-      });
-    }
+    _notesSubscription = _storageService.watchAllNotes().listen((notes) {
+      if (mounted) {
+        setState(() {
+          _allNotes = notes;
+          // Se c'è una ricerca attiva, ri-applichiamo il filtro sui nuovi dati
+          _performSearch(_currentQuery); 
+          _isLoading = false;
+        });
+      }
+    }, onError: (e) {
+      print("Stream Error: $e");
+      if (mounted) setState(() => _isLoading = false);
+    });
+  }
+
+  /// Ricarica le note dal disco e ri-applica eventuali filtri
+  /// (Deprecato: usare _initRealTimeNotes, ma mantenuto se servisse un refresh manuale forzato)
+  Future<void> _refreshNotes() async {
+    // Non fa nulla ora, il lavoro è delegato allo stream
   }
 
   /// Logica Core della Ricerca
@@ -369,6 +385,19 @@ class NoteDetailScreen extends StatelessWidget {
   final TranscriptionNote note;
   const NoteDetailScreen({super.key, required this.note});
 
+  Future<void> _copyToClipboard(BuildContext context) async {
+    final textToCopy = "${note.title}\n\n${note.content}";
+    await Clipboard.setData(ClipboardData(text: textToCopy));
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text("Testo copiato negli appunti"),
+          duration: Duration(seconds: 2),
+        ),
+      );
+    }
+  }
+
   Future<void> _deleteNote(BuildContext context) async {
     final confirm = await showDialog<bool>(
       context: context,
@@ -421,7 +450,12 @@ class NoteDetailScreen extends StatelessWidget {
           style: const TextStyle(fontSize: 18),
         ),
         actions: [
-           IconButton(
+          IconButton(
+            icon: const Icon(Icons.copy),
+            onPressed: () => _copyToClipboard(context),
+            tooltip: "Copia Tutto",
+          ),
+          IconButton(
             icon: const Icon(Icons.share),
             onPressed: _shareNote,
             tooltip: "Condividi",

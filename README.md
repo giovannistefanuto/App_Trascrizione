@@ -19,6 +19,7 @@
     *   **WhatsApp:** Messaggistica fluida e informale.
     *   **Domanda (Assistente Tecnico):** Risponde a quesiti specifici integrando il contesto dell'utente (background informatico, hardware in uso).
     *   **Conferenza / Aula:** (v1.1) Modalità ottimizzata per ambienti grandi con riverbero (es. chiese, aule magne). Attiva automaticamente il guadagno microfono e disabilita la soppressione rumore aggressiva.
+    *   **Ripetizione / Studio:** (v1.2) **Esclusiva per studenti.** Registrazione continua a blocchi di 10 minuti. L'AI ascolta e, mentre continui a parlare, analizza il blocco precedente fornendo feedback su **errori concettuali**, **dubbi** e **argomenti trattati**. A fine sessione unisce tutto in un unico report di studio coerente.
 
 ### 🎮 Controllo Totale
 *   **Pausa & Riprendi:** Gestione flessibile della registrazione per interruzioni momentanee.

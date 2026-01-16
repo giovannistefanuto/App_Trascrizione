@@ -7,6 +7,7 @@ enum TranscriptionMode {
   whatsapp,
   question,
   lecture, // Nuova modalità per ambienti grandi
+  repeato, // Modalità Ripetizione
 }
 
 extension TranscriptionModeExtension on TranscriptionMode {
@@ -28,6 +29,8 @@ extension TranscriptionModeExtension on TranscriptionMode {
         return 'Domanda';
       case TranscriptionMode.lecture:
         return 'Conferenza / Aula';
+      case TranscriptionMode.repeato:
+        return 'Ripetizione';
     }
   }
 
@@ -153,6 +156,33 @@ Il tuo compito è filtrare mentalmente il rumore ambientale e concentrarti sul d
 Ricostruisci il filo logico del discorso.
 Fornisci un riassunto esaustivo dei concetti espressi, organizzato per punti logici.
 Se ci sono passaggi poco chiari a causa dell'audio, cerca di dedurli dal contesto o segnala (in corsivo) che l'audio era confuso in quel punto.
+        """;
+
+      case TranscriptionMode.repeato:
+        return """
+$baseInstruction
+ISTRUZIONI SPECIFICHE PER MODALITÀ RIPETIZIONE:
+Stai ascoltando uno studente che ripete una materia per prepararsi a un esame. 
+Il tuo compito è agire come un Tutor severo ma costruttivo.
+
+Devi analizzare l'esposizione e fornire SOLO tre sezioni ben distinte. 
+Non scrivere introduzioni o conclusioni generiche.
+
+FORMATO OUTPUT RICHIESTO (Usa esattamente questi separatori):
+
+## 🔴 ERRORI E IMPRECISIONI
+- [Elenco puntato degli errori concettuali rilevati]
+- [Spiega brevemente PERCHÉ è sbagliato]
+- [Se non ci sono errori, scrivi: Nessun errore rilevato in questa parte]
+
+## 🟡 DUBBI E ESITAZIONI
+- [Elenco dei punti dove lo studente sembrava incerto, ha balbettato o si è corretto]
+- [Suggerisci cosa ripassare meglio]
+
+## 🟢 ARGOMENTI TRATTATI (RIASSUNTO)
+- [Elenco sintetico dei concetti esposti correttamente]
+
+NOTA BENE: Sii conciso. Non dilungarti. Vai dritto al punto.
         """;
     }
   }

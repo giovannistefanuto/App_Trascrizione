@@ -13,50 +13,46 @@ Write-Host "Dispositivo trovato." -ForegroundColor Green
 
 # 2. Pulizia preventiva (Opzionale, per evitare vecchi file)
 # Rimuoviamo eventuali APK vecchi per essere sicuri di installare quello nuovo
-$possiblePaths = @(
-    "build\app\outputs\flutter-apk\app-release.apk",
-    "android\app\build\outputs\apk\release\app-release.apk"
-)
-foreach ($path in $possiblePaths) {
-    if (Test-Path $path) {
-        Remove-Item $path -Force
-    }
-}
+$apkPath = "android\app\build\outputs\apk\release\app-release.apk"
 
-# 3. Compilazione
-Write-Host "`n[2/4] Compilazione in corso (può richiedere tempo)..." -ForegroundColor Yellow
-# Eseguiamo il build ma NON blocchiamo lo script se restituisce errore (per via del bug di Windows)
-cmd /c "flutter build apk --release" 2>&1 | Out-Null
+# 3. Compilazione (Metodo Robusto via Gradle)
+Write-Host "`n[2/4] Compilazione in corso (Gradle Wrapper)..." -ForegroundColor Yellow
+Write-Host "Nota: Questo metodo bypassa i bug della CLI di Flutter su Windows." -ForegroundColor Gray
+
+# Ci assicuriamo di essere nella root, poi andiamo in android ed eseguiamo gradle
+Push-Location android
+# Eseguiamo il build usando il wrapper. 
+# Usiamo cmd /c per compatibilità sicura con l'esecuzione di file batch/exe da PS
+$buildProcess = Start-Process -FilePath ".\gradlew.bat" -ArgumentList "assembleRelease" -NoNewWindow -PassThru -Wait
+Pop-Location
+
+if ($buildProcess.ExitCode -ne 0) {
+    Write-Host "`nERRORE CRITICO: La compilazione Gradle ha fallito." -ForegroundColor Red
+    Write-Host "Controlla l'output qui sopra per i dettagli." -ForegroundColor Red
+    exit
+}
 
 # 4. Ricerca e Installazione
-Write-Host "`n[3/4] Ricerca del file APK..." -ForegroundColor Yellow
+Write-Host "`n[3/4] Verifica file APK..." -ForegroundColor Yellow
 
-$apkFound = $false
-
-foreach ($path in $possiblePaths) {
-    if (Test-Path $path) {
-        Write-Host "APK Trovato in: $path" -ForegroundColor Green
-        
-        Write-Host "`n[4/4] Installazione sul dispositivo..." -ForegroundColor Yellow
-        $installResult = adb install -r $path 2>&1
-        
-        if ($installResult -match "Success") {
-            Write-Host "`n==========================================" -ForegroundColor Green
-            Write-Host "   SUCCESS! APP INSTALLATA CORRETTAMENTE   " -ForegroundColor Green
-            Write-Host "==========================================" -ForegroundColor Green
-        } else {
-            Write-Host "ERRORE durante l'installazione ADB:" -ForegroundColor Red
-            Write-Host $installResult -ForegroundColor Red
-        }
-        $apkFound = $true
-        break
+if (Test-Path $apkPath) {
+    Write-Host "APK Trovato in: $apkPath" -ForegroundColor Green
+    
+    Write-Host "`n[4/4] Installazione sul dispositivo..." -ForegroundColor Yellow
+    # Usiamo adb direttamente
+    $installResult = adb install -r $apkPath 2>&1
+    
+    if ($installResult -match "Success") {
+        Write-Host "`n==========================================" -ForegroundColor Green
+        Write-Host "   SUCCESS! APP INSTALLATA CORRETTAMENTE   " -ForegroundColor Green
+        Write-Host "==========================================" -ForegroundColor Green
+    } else {
+        Write-Host "ERRORE durante l'installazione ADB:" -ForegroundColor Red
+        Write-Host $installResult -ForegroundColor Red
     }
-}
-
-if (-not $apkFound) {
-    Write-Host "`nERRORE CRITICO: La compilazione sembra aver fallito davvero." -ForegroundColor Red
-    Write-Host "Nessun file APK è stato generato nelle cartelle previste." -ForegroundColor Red
-    Write-Host "Controlla i log eseguendo 'flutter build apk --release' manualmente." -ForegroundColor Red
+} else {
+    Write-Host "`nERRORE CRITICO: Il file APK non esiste nonostante il successo di Gradle." -ForegroundColor Red
+    Write-Host "Percorso atteso: $apkPath" -ForegroundColor Red
 }
 
 Write-Host "`nChiusura automatica tra 5 secondi..."

@@ -1,6 +1,6 @@
 # Checkpoint Migrazione Cloud (Supabase + PowerSync)
 **Data:** 7 Gennaio 2026
-**Stato:** Codice implementato al 100%, Build Windows OK, Build Android Fallita (Gradle issue).
+**Stato:** Codice implementato al 100%, Build Windows OK, Build Android OK.
 
 ## 1. Obiettivo
 Migrare l'app da salvataggio locale JSON a Database SQLite Sincronizzato (Cloud).
@@ -33,28 +33,23 @@ Tutti i file sono stati modificati e salvati. Non c'è bisogno di riscriverli.
 ### ✅ Windows (Successo)
 *   La compilazione è riuscita.
 *   L'eseguibile si trova in: `build\windows\x64\runner\Release\app_trascrizione.exe`
-*   **Nota:** Richiede "Modalità Sviluppatore" attiva su Windows (che l'utente ha attivato).
 
-### ❌ Android (Fallimento)
-*   **Sintomo:** Il comando `flutter run` e `flutter build apk` termina dicendo "Gradle build failed to produce an .apk file".
-*   **Errore:** Nessun errore esplicito di compilazione Java/Kotlin, ma il file `.apk` non viene trovato nella cartella `build/`.
-*   **Tentativi fatti:** 
-    *   `flutter clean` -> Non ha risolto.
-    *   Controllo manuale file -> Nessun APK trovato.
-*   **Ipotesi:** Problema di permessi di scrittura nella cartella `build` o processo Gradle "zombie" bloccato.
+### ✅ Android (Risolto)
+*   **Stato:** Build OK, Installazione OK.
+*   **Soluzione:** Il problema "Gradle build failed" era un falso positivo della CLI Flutter su Windows. Compilando direttamente con `gradlew assembleRelease` la build funziona perfettamente.
+*   **Script Aggiornato:** È stato aggiornato `install_app.ps1` per usare il wrapper Gradle ed evitare questo errore in futuro.
+*   **APK Generato:** `android\app\build\outputs\apk\release\app-release.apk`
 
 ## 5. Piano d'Azione (Prossima Sessione - Admin)
-Quando riapri la chat (magari come Amministratore):
+L'infrastruttura tecnica è completa.
 
-1.  **Test Windows:** Verifica se l'app Windows funziona e sincronizza i dati.
-2.  **Fix Android:**
-    *   Provare a eseguire `cd android && ./gradlew clean assembleRelease` direttamente da terminale (bypassando Flutter) per vedere l'errore reale.
-    *   Verificare i permessi della cartella di progetto.
-    *   Controllare se l'antivirus blocca la creazione dell'APK.
+1.  **Test Migrazione:** Verificare che aprendo l'app sul telefono le vecchie note vengano importate.
+2.  **Verifica Sync:** Creare una nota sul telefono e vedere se appare su un altro dispositivo (o nel DB Supabase).
 
 ## 6. Comandi Utili per Riprendere
-*   **Rigenera APK (Debug):** `flutter run -d android` (A volte la release fallisce ma la debug va).
-*   **Build Windows:** `flutter build windows`
+*   **Installazione Rapida:** `.\install_app.ps1` (Script PowerShell ottimizzato)
+*   **Build Manuale:** `cd android; .\gradlew assembleRelease`
+
 
 ---
 **Nota per l'AI:** Il codice è pulito e corretto. Non modificare i file Dart a meno che non ci siano errori logici. Il problema attuale è puramente sistemistico (Gradle/Build Environment).

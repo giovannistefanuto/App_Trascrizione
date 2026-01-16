@@ -46,12 +46,13 @@ class MigrationService {
             if (existing == null) {
               // Convert tags list to comma-separated string
               final tagsString = note.tags.join(',');
+              final userId = _dbService.currentUserId;
 
               // Insert into SQLite
               await tx.execute(
                 '''
                 INSERT INTO transcripts (id, title, content, created_at, tags, is_legacy, user_id)
-                VALUES (?, ?, ?, ?, ?, 1, NULL)
+                VALUES (?, ?, ?, ?, ?, 1, ?)
                 ''',
                 [
                   note.id,
@@ -59,6 +60,7 @@ class MigrationService {
                   note.content,
                   note.date.toIso8601String(),
                   tagsString,
+                  userId,
                 ],
               );
               migratedCount++;
